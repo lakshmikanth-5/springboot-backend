@@ -6,6 +6,7 @@ pipeline {
         AWS_DEFAULT_REGION = 'us-east-1'
         S3_BUCKET = 'project25-springboot-artifacts'
         SONAR_PROJECT_KEY = 'springboot-backend'
+        SONAR_PROJECT_NAME = 'springboot-backend'
     }
 
     stages {
@@ -21,7 +22,8 @@ pipeline {
                 withSonarQubeEnv('SonarQube') {
                     sh '''
                         mvn org.sonarsource.scanner.maven:sonar-maven-plugin:3.11.0.3922:sonar \
-                        -Dsonar.projectKey=${SONAR_PROJECT_KEY}
+                        -Dsonar.projectKey=${SONAR_PROJECT_KEY} \
+                        -Dsonar.projectName=${SONAR_PROJECT_NAME}
                     '''
                 }
             }
