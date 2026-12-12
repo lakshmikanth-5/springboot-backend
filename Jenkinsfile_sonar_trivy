@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -11,7 +12,7 @@ pipeline {
 
         // DockerHub
         DOCKERHUB_REPO = 'laxmikanth5/reactjs-springboot'
-        DOCKERHUB_CREDENTIAL_ID = 'docker_cred_token'
+        DOCKERHUB_CREDENTIAL_ID = 'dockerhub-creds'
 
         // AWS ECR
         AWS_REGION = 'us-east-1'
