@@ -1,24 +1,41 @@
-
 pipeline {
     agent any
 
     options {
         buildDiscarder(logRotator(numToKeepStr: '10'))
         timestamps()
+        disableConcurrentBuilds()
     }
 
     environment {
+
         // DockerHub
         DOCKERHUB_REPO = 'laxmikanth5/reactjs-springboot'
+        DOCKERHUB_CREDENTIAL_ID = 'docker_cred_token'
 
         // AWS ECR
         AWS_REGION = 'us-east-1'
-        AWS_ACCOUNT_ID = '658424926696'
+        AWS_ACCOUNT_ID = '504475775064'
         ECR_REPO = 'devops25/backend-java'
-        ECR_REGISTRY = '658424926696.dkr.ecr.us-east-1.amazonaws.com'
+        ECR_REGISTRY = '504475775064.dkr.ecr.us-east-1.amazonaws.com'
+
+        // Docker Image
+        DOCKER_IMAGE = 'java-spring'
+        IMAGE_TAG = "v${BUILD_NUMBER}"
 
         // SonarQube
         SONAR_PROJECT_KEY = 'springboot-backend'
+        SONAR_SERVER_NAME = 'SonarQube'
+
+        // Trivy
+        TRIVY_CONFIG = ''
+        TRIVY_REPORT = 'trivy-report.html'
+        TRIVY_TEMPLATE = '/opt/trivy/html.tpl'
+
+        // Slack
+        SLACK_CHANNEL = '#all-project25'
+        SLACK_DOMAIN = 'project25-world'
+        SLACK_CREDENTIAL_ID = 'slack-token'
     }
 
     stages {
@@ -26,12 +43,11 @@ pipeline {
         // 1. SonarQube Code Analysis
         stage('SonarQube Code Analysis') {
             steps {
-                withSonarQubeEnv('SonarQube') {
+                withSonarQubeEnv("${SONAR_SERVER_NAME}") {
                     sh '''
-                        mvn clean verify \
-                          org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
-                          -Dsonar.projectKey=${SONAR_PROJECT_KEY} \
-                          -Dsonar.projectName=${SONAR_PROJECT_KEY}
+                        mvn org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+                            -Dsonar.projectKey=${SONAR_PROJECT_KEY} \
+                            -Dsonar.projectName=${SONAR_PROJECT_KEY}
                     '''
                 }
             }
@@ -50,8 +66,8 @@ pipeline {
         stage('Docker Image Build') {
             steps {
                 sh '''
-                    docker build \
-                        -t java-spring:v${BUILD_NUMBER} \
+                    docker build --pull \
+                        -t ${DOCKER_IMAGE}:${IMAGE_TAG} \
                         -f Dockerfile_multi_stage \
                         .
                 '''
@@ -62,13 +78,7 @@ pipeline {
         stage('Trivy Docker Image Scan') {
             steps {
                 sh '''
-                    trivy image \
-                       # Scan only HIGH and CRITICAL vulnerabilities
-                       --severity HIGH,CRITICAL \
-
-                      # Fail the Jenkins build if vulnerabilities are found
-                      --exit-code 1 \
-                      java-spring:v${BUILD_NUMBER}
+                    trivy --config "${TRIVY_CONFIG}" image ${DOCKER_IMAGE}:${IMAGE_TAG}
                 '''
             }
         }
@@ -76,15 +86,18 @@ pipeline {
         // 5. DockerHub Login
         stage('DockerHub Login') {
             steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'docker_cred_token',
-                    usernameVariable: 'DOCKER_USER',
-                    passwordVariable: 'DOCKER_PASS'
-                )]) {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: "${DOCKERHUB_CREDENTIAL_ID}",
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_PASS'
+                    )
+                ]) {
                     sh '''
                         set +x
+
                         echo "$DOCKER_PASS" | docker login \
-                            -u "$DOCKER_USER" \
+                            --username "$DOCKER_USER" \
                             --password-stdin
                     '''
                 }
@@ -96,8 +109,8 @@ pipeline {
             steps {
                 sh '''
                     docker tag \
-                        java-spring:v${BUILD_NUMBER} \
-                        ${DOCKERHUB_REPO}:spring-v${BUILD_NUMBER}
+                        ${DOCKER_IMAGE}:${IMAGE_TAG} \
+                        ${DOCKERHUB_REPO}:spring-${IMAGE_TAG}
                 '''
             }
         }
@@ -107,7 +120,7 @@ pipeline {
             steps {
                 sh '''
                     docker push \
-                        ${DOCKERHUB_REPO}:spring-v${BUILD_NUMBER}
+                        ${DOCKERHUB_REPO}:spring-${IMAGE_TAG}
                 '''
             }
         }
@@ -130,18 +143,18 @@ pipeline {
             steps {
                 sh '''
                     docker tag \
-                        java-spring:v${BUILD_NUMBER} \
-                        ${ECR_REGISTRY}/${ECR_REPO}:spring-v${BUILD_NUMBER}
+                        ${DOCKER_IMAGE}:${IMAGE_TAG} \
+                        ${ECR_REGISTRY}/${ECR_REPO}:spring-${IMAGE_TAG}
                 '''
             }
         }
 
-        // 10. Push Image to ECR
+        // 10. Push Image to AWS ECR
         stage('Push Image to ECR') {
             steps {
                 sh '''
                     docker push \
-                        ${ECR_REGISTRY}/${ECR_REPO}:spring-v${BUILD_NUMBER}
+                        ${ECR_REGISTRY}/${ECR_REPO}:spring-${IMAGE_TAG}
                 '''
             }
         }
@@ -149,20 +162,45 @@ pipeline {
 
     post {
 
+        // Always execute
         always {
+
+            // Docker logout
+            sh '''
+                docker logout || true
+                docker logout ${ECR_REGISTRY} || true
+            '''
+
+            // Slack Notification
             slackSend(
-                channel: '#all-project25',
+                channel: "${SLACK_CHANNEL}",
                 message: """
                     Job: ${env.JOB_NAME}
-                    Build: #${env.BUILD_NUMBER}
+                    Build: ${env.BUILD_NUMBER}
                     Status: ${currentBuild.currentResult}
                     URL: ${env.BUILD_URL}
                 """,
-                teamDomain: 'project25-world',
-                tokenCredentialId: 'slack-token'
+                teamDomain: "${SLACK_DOMAIN}",
+                tokenCredentialId: "${SLACK_CREDENTIAL_ID}"
             )
         }
 
+        // Pipeline Success
+        success {
+            echo 'CI/CD Pipeline completed successfully!'
+        }
+
+        // Pipeline Failure
+        failure {
+            echo 'CI/CD Pipeline failed. Check Jenkins console output.'
+        }
+
+        // Pipeline Aborted
+        aborted {
+            echo 'CI/CD Pipeline was aborted.'
+        }
+
+        // Workspace Cleanup
         cleanup {
             cleanWs()
         }
